@@ -2769,6 +2769,18 @@ function Repository:create_branch(name, target, force)
   return Reference.new(git_ref[0]), 0
 end
 
+---Sets the upstream branch for a local branch.
+---@param branch_name string local branch shorthand (e.g. "feature")
+---@param upstream_name string remote-tracking branch shorthand (e.g. "origin/feature") or local branch shorthand
+---@return GIT_ERROR
+function Repository:set_branch_upstream(branch_name, upstream_name)
+  local branch_ref, err = self:branch_lookup(branch_name, libgit2.GIT_BRANCH.LOCAL)
+  if not branch_ref then
+    return err
+  end
+  return libgit2_C.git_branch_set_upstream(branch_ref.ref, upstream_name)
+end
+
 -- Listings branches of a repo.
 ---@param locals boolean Includes local branches.
 ---@param remotes boolean Include remote branches.
@@ -3060,6 +3072,66 @@ function Repository:checkout(refname, strategy, paths)
   end
 
   return 0
+end
+
+---Checkout a branch reference.
+---Remote-tracking refs (refs/remotes/<remote>/<branch>) checkout the existing
+---local branch of the same name if present; otherwise a local tracking branch
+---is created from the remote ref and configured to track it.
+---@param refname string full refname (refs/heads/..., refs/remotes/...)
+---@return string? checked_branch branch shorthand on success
+---@return GIT_ERROR err error code
+function Repository:checkout_ref(refname)
+  if not vim.startswith(refname, "refs/remotes/") then
+    local err = self:checkout(refname)
+    if err ~= 0 then
+      return nil, err
+    end
+    return reference_name_shorthand(refname), 0
+  end
+
+  local remote, remote_err = self:branch_remote_name(refname)
+  if not remote then
+    return nil, remote_err
+  end
+
+  local prefix = "refs/remotes/" .. remote .. "/"
+  if not vim.startswith(refname, prefix) then
+    return nil, libgit2.GIT_ERROR.GIT_EINVALIDSPEC
+  end
+  local branch = refname:sub(#prefix + 1)
+  local local_full = "refs/heads/" .. branch
+  local local_ref = self:reference_lookup(local_full)
+
+  if not local_ref then
+    local remote_ref, err = self:reference_lookup(refname)
+    if not remote_ref then
+      return nil, err
+    end
+
+    local commit
+    commit, err = remote_ref:peel_commit()
+    if not commit then
+      return nil, err
+    end
+
+    local created
+    created, err = self:create_branch(branch, commit, false)
+    if not created then
+      return nil, err
+    end
+
+    err = self:set_branch_upstream(branch, remote .. "/" .. branch)
+    if err ~= 0 then
+      return nil, err
+    end
+  end
+
+  local err = self:checkout(local_full)
+  if err ~= 0 then
+    return nil, err
+  end
+  return branch, 0
 end
 
 -- Finds the remote name of a remote-tracking branch.

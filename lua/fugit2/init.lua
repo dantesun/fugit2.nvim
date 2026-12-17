@@ -104,12 +104,32 @@ end
 ---@param kwargs table arguments table
 function M.git_diff(kwargs)
   local repo = open_repository()
-  if repo then
-    local diffview = ui.new_fugit2_diff_view(M.namespace, repo)
-    diffview:mount()
-    if #kwargs.fargs > 0 then
-      diffview:focus_file(kwargs.fargs[1])
+  if not repo then
+    return
+  end
+
+  local path = kwargs.fargs[1]
+  local cfg = config.config
+  if cfg.external_codediff then
+    if vim.fn.exists ":CodeDiff" == 0 then
+      vim.notify(
+        "Fugit2: :CodeDiff command is not available (codediff.nvim is not loaded); falling back to built-in diff view.",
+        vim.log.levels.WARN
+      )
+    else
+      if path and path ~= "" then
+        vim.cmd("CodeDiff -- " .. vim.fn.fnameescape(path))
+      else
+        vim.cmd "CodeDiff"
+      end
+      return
     end
+  end
+
+  local diffview = ui.new_fugit2_diff_view(M.namespace, repo)
+  diffview:mount()
+  if path then
+    diffview:focus_file(path)
   end
 end
 

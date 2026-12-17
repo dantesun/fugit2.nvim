@@ -704,9 +704,14 @@ function GitDiff:_setup_handlers()
   end)
 
   -- Stage/unstaged/discard
-  source_tree:map("n", "s", self:_index_add_reset_handler(false, TreeBase.IndexAction.ADD), opts)
-  source_tree:map("n", "u", self:_index_add_reset_handler(false, TreeBase.IndexAction.RESET), opts)
-  source_tree:map("n", { "-", "<space>" }, self:_index_add_reset_handler(false, TreeBase.IndexAction.ADD_RESET), opts)
+  source_tree:map("n", "s", utils.wrap(GitDiff._index_add_reset_discard, self, TreeBase.IndexAction.ADD), opts)
+  source_tree:map("n", "u", utils.wrap(GitDiff._index_add_reset_discard, self, TreeBase.IndexAction.RESET), opts)
+  source_tree:map(
+    "n",
+    { "-", "<space>" },
+    utils.wrap(GitDiff._index_add_reset_discard, self, TreeBase.IndexAction.ADD_RESET),
+    opts
+  )
 
   -- Refresh
   source_tree:map("n", "r", function()

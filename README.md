@@ -8,6 +8,10 @@
 
 Git plugin for Neovim (based on libgit2).
 
+This repository is a fork of [SuperBo/fugit2.nvim](https://github.com/SuperBo/fugit2.nvim) with
+additional integrations and workflow features (`external_codediff`, branch rename/delete, safer
+remote-tracking checkout, worktree management, and libgit2 >= 1.7 auto-detection).
+
 
 ![Fugit2 Main View](https://raw.githubusercontent.com/SuperBo/fugit2.nvim/assets/assets/main_view.png)
 ![Fugit2 Graph View](https://raw.githubusercontent.com/SuperBo/fugit2.nvim/assets/assets/graph_view.png)
@@ -29,7 +33,14 @@ Git plugin for Neovim (based on libgit2).
 
 ## 📦 Installation
 
-Please [install libgit2](https://github.com/SuperBo/fugit2.nvim/wiki/Install-libgit2) before installing plugin.
+Please install **libgit2 >= 1.7** before installing the plugin. This fork automatically probes
+`libgit2_path` (if configured), common library names (`libgit2.so`, `libgit2.so.1`,
+`libgit2.dylib`, `libgit2.dll`), and standard library directories (`/usr/local/lib`, `/usr/lib`,
+`/usr/lib64`, `/lib`, `/lib64`, multiarch dirs, Homebrew/MacPorts prefixes). Run
+`:checkhealth fugit2` to see the detected library, version, and installation guidance.
+
+Ubuntu/Debian: `sudo apt install libgit2-dev` (or `libgit2-1.7`); Fedora: `sudo dnf install libgit2-devel`;
+Arch: `sudo pacman -S libgit2`; macOS: `brew install libgit2`.
 
 [Install GPGme](https://github.com/SuperBo/fugit2.nvim/wiki/GPG-Singing-and-SSH-Signing) if you use gpg key for commit signing.
 
@@ -56,7 +67,7 @@ If you are using lazy, you can use this config
 
 ```lua
 {
-  'SuperBo/fugit2.nvim',
+  'dantesun/fugit2.nvim',
   build = false,
   opts = {
     width = 100,
@@ -83,10 +94,11 @@ In case you want to use more stable [diffview.nvim](https://github.com/sindrets/
 
 ```lua
 {
-  'SuperBo/fugit2.nvim',
+  'dantesun/fugit2.nvim',
   opts = {
     width = 70,
     external_diffview = true, -- tell fugit2 to use diffview.nvim instead of builtin implementation.
+    -- external_codediff = true, -- use codediff.nvim (:CodeDiff) instead of the built-in diff view.
   },
   dependencies = {
     'MunifTanjim/nui.nvim',
@@ -131,9 +143,11 @@ TODO: add later
 ---@field content_width File view content width
 ---@field height integer|string Main popup height
 ---@field show_patch boolean show patch for active file when open fugit2 main window
----@field libgit2_path string? path to libgit2 lib, default: "libgit2"
+---@field libgit2_path string? path to libgit2 lib; if omitted, auto-detected (requires >= 1.7)
 ---@field gpgme_path string? path to gpgme lib, default: "gpgme"
 ---@field external_diffview boolean whether to use external diffview.nvim or Fugit2 implementation
+---@field external_codediff boolean whether to use codediff.nvim (:CodeDiff); falls back to built-in diff if missing
+---@field file_tree_maps { menu: { [string]: string }, direct: { [string]: string }? } file tree keymaps
 ---@field blame_priority integer priority of blame virtual text
 ---@field blame_info_width integer width of blame hunk detail popup
 ---@field blame_info_height integer height of blame hunk detail popup
@@ -146,6 +160,7 @@ local opts = {
   max_width = "80%",
   height = "60%",
   external_diffview = false,
+  external_codediff = false,
   blame_priority = 1,
   blame_info_height = 10,
   blame_info_width = 60,
@@ -165,6 +180,56 @@ local opts = {
 ## Usage and Keymap
 
 Please refer to [Usage Guide](https://github.com/SuperBo/fugit2.nvim/wiki/%E2%8C%A8%EF%B8%8F-Usage-and-Keymap).
+
+### Fork additions
+
+#### libgit2 detection and health
+
+- Requires libgit2 **>= 1.7**. If `libgit2_path` is set, it is tried first; otherwise common library
+  names and standard library directories are scanned and the first loadable library with version
+  >= 1.7 is used.
+- `:checkhealth fugit2` reports the detected libgit2 path/version, git CLI availability, and
+  whether `external_codediff` has `:CodeDiff` available. If a library is too old or cannot be
+  loaded, the error includes the attempted paths and installation hints.
+
+#### codediff.nvim integration (`external_codediff`)
+
+Set `external_codediff = true` to route diff actions to codediff.nvim instead of Fugit2's built-in
+diff view. If `:CodeDiff` is not defined (codediff.nvim is lazy-loaded or absent), Fugit2 warns and
+falls back to its built-in diff view.
+
+- Status file tree `d` → `d`: runs `:CodeDiff -- <selected-repo-relative-path>`.
+- `:Fugit2Diff [path]`: with no argument runs `:CodeDiff`; with a path runs
+  `:CodeDiff -- <path>`.
+- `external_diffview` remains supported and takes precedence when Diffview is available.
+
+#### Branch menu additions
+
+Status file tree `b` opens the Branching menu. In addition to upstream checkout/create entries:
+
+| Key | Action |
+|-----|--------|
+| `m` | Rename a local branch (picker, then prompt for the new name; current branch allowed) |
+| `d` | Delete a local branch (picker; current branch is refused; confirmation first; unmerged branches require a second force confirmation) |
+
+Checking out a remote branch (`b` or `l` picker) now checks out the local branch with the same
+name if it exists; otherwise it creates the local branch from the remote ref, sets its upstream,
+and switches to it instead of detaching HEAD.
+
+#### Worktree management
+
+The status file tree key `W` opens the Worktrees menu (configurable with
+`file_tree_maps.menu.worktree`):
+
+| Key | Action |
+|-----|--------|
+| `l` | List worktrees (path, branch/detached HEAD, short HEAD, clean/dirty/missing status, `[main]`) |
+| `c` | Create worktree: prompts for a path (relative to repo root, `~`, or absolute) and a branch (new from current HEAD, or an existing unused branch; errors if the path exists or the branch is already checked out) |
+| `d` | Delete a linked worktree: picker, refuses the main worktree, confirmation, then a second confirmation + force removal when the worktree is dirty |
+| `o` | Open worktree: picker; closes Fugit2 and opens a new tab with that tab's cwd (`:tcd`) set to the worktree, leaving the original tab unchanged |
+
+Worktree operations and branch rename/delete use the `git` CLI under the hood; codediff
+integration, remote-tracking checkout, and libgit2 detection live in the plugin.
 
 ### Interactive rebase
 

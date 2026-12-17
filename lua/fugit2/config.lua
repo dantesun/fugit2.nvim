@@ -10,6 +10,7 @@
 ---@field forge string?
 ---@field stash string?
 ---@field cherry_pick string?
+---@field worktree string?
 
 ---@class FileTreeMaps
 ---@field menu FileTreeActions
@@ -25,6 +26,7 @@
 ---@field libgit2_path string? path to libgit2 lib if not set via environments
 ---@field gpgme_path string? path to gpgme lib, default: "gpgme"
 ---@field external_diffview boolean whether to use external diffview.nvim or Fugit2 implementation
+---@field external_codediff boolean whether to use codediff.nvim for diff views (fallback to built-in if missing)
 ---@field blame_priority integer priority of blame virtual text
 ---@field blame_info_width integer width of blame hunk detail popup
 ---@field blame_info_height integer height of blame hunk detail popup
@@ -38,6 +40,7 @@ local DEFAULT_CONFIG = {
   max_width = "80%",
   height = "60%",
   external_diffview = false,
+  external_codediff = false,
   blame_priority = 1,
   blame_info_height = 10,
   blame_info_width = 60,
@@ -54,6 +57,7 @@ local DEFAULT_CONFIG = {
       forge = "N",
       stash = "z",
       cherry_pick = "A",
+      worktree = "W",
     },
   },
 }
@@ -91,7 +95,7 @@ function M.get_number(setting)
 end
 
 -- Returns Fugit2 config setting as boolean
----@param setting "show_patch"
+---@param setting "show_patch"|"external_diffview"|"external_codediff"
 ---@return boolean
 function M.get_bool(setting)
   if M.config[setting] then

@@ -370,6 +370,7 @@ ffi.cdef [[
   int git_libgit2_init();
   int git_libgit2_shutdown();
   int git_libgit2_opts(int option, ...);
+  int git_libgit2_version(int *major, int *minor, int *rev);
 
   void git_strarray_dispose(git_strarray *array);
 
@@ -573,6 +574,7 @@ ffi.cdef [[
   int git_branch_upstream_name(git_buf *out, git_repository *repo, const char *refname);
   int git_branch_lookup(git_reference **out, git_repository *repo, const char *branch_name, unsigned int branch_type);
   int git_branch_create(git_reference **out, git_repository *repo, const char *branch_name, const git_commit *target, int force);
+  int git_branch_set_upstream(git_reference *branch, const char *branch_name);
 
   int git_repository_open_ext(git_repository **out, const char *path, unsigned int flags, const char *ceiling_dirs);
   void git_repository_free(git_repository *repo);
@@ -703,12 +705,206 @@ ffi.cdef [[
 local M = {}
 --- Libgit2 init counter
 M.libgit2_init_count = 0
-M.library_path = "libgit2"
+M.library_path = nil
+M.MIN_VERSION = { major = 1, minor = 7, patch = 0 }
+M._detected_path = nil
+M._version = nil
+M._explicit_path = nil
+M._detect_error = nil
+
+local function trim(str)
+  return (str or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+---@param version { major: integer, minor: integer, patch: integer }?
+---@return string
+function M.version_string(version)
+  version = version or M._version
+  if not version then
+    return "unknown"
+  end
+  return string.format("%d.%d.%d", version.major, version.minor, version.patch)
+end
+
+---@param version { major: integer, minor: integer, patch: integer }
+---@param minimum { major: integer, minor: integer, patch: integer }?
+---@return boolean
+function M.version_at_least(version, minimum)
+  minimum = minimum or M.MIN_VERSION
+  if version.major ~= minimum.major then
+    return version.major > minimum.major
+  end
+  if version.minor ~= minimum.minor then
+    return version.minor > minimum.minor
+  end
+  return version.patch >= minimum.patch
+end
+
+---@return string
+function M.installation_hint()
+  local os_name = jit and jit.os or "Linux"
+  if os_name == "OSX" then
+    return "Install libgit2 >= 1.7 with: brew install libgit2. If it is installed in a non-standard prefix, set libgit2_path."
+  elseif os_name == "Windows" then
+    return "Install libgit2 >= 1.7 (e.g. MSYS2: pacman -S mingw-w64-x86_64-libgit2) and set libgit2_path to libgit2.dll if needed."
+  end
+  return "Install libgit2 >= 1.7: Ubuntu/Debian: sudo apt install libgit2-dev (or libgit2-1.7); Fedora: sudo dnf install libgit2-devel; Arch: sudo pacman -S libgit2. If it is installed in a non-standard location, set libgit2_path."
+end
+
+---Probe one candidate library and read its runtime version.
+---@param path string
+---@return { major: integer, minor: integer, patch: integer }? version
+---@return string? err
+function M.probe_library(path)
+  if not path or trim(path) == "" then
+    return nil, "empty library path"
+  end
+
+  local ok, lib = pcall(ffi.load, path)
+  if not ok then
+    return nil, tostring(lib)
+  end
+
+  local ok_version, major, minor, patch = pcall(function()
+    local c_major = ffi.new "int[1]"
+    local c_minor = ffi.new "int[1]"
+    local c_rev = ffi.new "int[1]"
+    local rc = lib.git_libgit2_version(c_major, c_minor, c_rev)
+    if rc ~= 0 then
+      error("git_libgit2_version returned " .. tostring(rc))
+    end
+    return c_major[0], c_minor[0], c_rev[0]
+  end)
+  if not ok_version then
+    return nil, tostring(major)
+  end
+
+  return {
+    major = tonumber(major) or 0,
+    minor = tonumber(minor) or 0,
+    patch = tonumber(patch) or 0,
+  },
+    nil
+end
+
+---@return string[]
+local function common_library_names()
+  local os_name = jit and jit.os or "Linux"
+  if os_name == "OSX" then
+    return { "libgit2.dylib", "libgit2.1.dylib" }
+  elseif os_name == "Windows" then
+    return { "libgit2.dll" }
+  end
+  return { "libgit2.so", "libgit2.so.1" }
+end
+
+---@return string[]
+local function standard_library_candidates()
+  local dirs = {
+    "/usr/local/lib",
+    "/usr/lib",
+    "/usr/lib64",
+    "/lib",
+    "/lib64",
+    "/opt/homebrew/lib",
+    "/opt/local/lib",
+  }
+  for _, arch in ipairs { "x86_64-linux-gnu", "aarch64-linux-gnu", "arm-linux-gnueabihf", "i386-linux-gnu" } do
+    dirs[#dirs + 1] = "/usr/lib/" .. arch
+    dirs[#dirs + 1] = "/lib/" .. arch
+  end
+
+  local patterns = { "libgit2.so.*", "libgit2*.dylib" }
+
+  local found = {}
+  local seen = {}
+  for _, dir in ipairs(dirs) do
+    for _, pattern in ipairs(patterns) do
+      local paths = vim.fn.glob(dir .. "/" .. pattern, false, true)
+      for _, path in ipairs(paths) do
+        if not seen[path] then
+          seen[path] = true
+          found[#found + 1] = path
+        end
+      end
+    end
+  end
+  table.sort(found, function(a, b)
+    return a > b
+  end)
+  return found
+end
+
+---Detect a usable libgit2 library (>= 1.7), in priority order:
+---explicit config path, common library names, standard directories.
+---@param explicit_path string?
+---@return { path: string, version: { major: integer, minor: integer, patch: integer } }? detected
+---@return string? err
+function M.detect_library(explicit_path)
+  local candidates = {}
+  local seen = {}
+
+  local function add(path, source)
+    if path and trim(path) ~= "" and not seen[path] then
+      seen[path] = true
+      candidates[#candidates + 1] = { path = path, source = source }
+    end
+  end
+
+  if explicit_path then
+    add(explicit_path, "libgit2_path")
+  end
+  for _, name in ipairs(common_library_names()) do
+    add(name, "common name")
+  end
+  for _, path in ipairs(standard_library_candidates()) do
+    add(path, "standard directory")
+  end
+
+  local failures = {}
+  for _, candidate in ipairs(candidates) do
+    local version, probe_err = M.probe_library(candidate.path)
+    if version then
+      if M.version_at_least(version) then
+        return { path = candidate.path, version = version }, nil
+      end
+      failures[#failures + 1] = string.format(
+        "%s (%s, version %s < %s)",
+        candidate.path,
+        candidate.source,
+        M.version_string(version),
+        M.version_string(M.MIN_VERSION)
+      )
+    elseif candidate.source == "libgit2_path" then
+      failures[#failures + 1] = string.format("%s (libgit2_path): %s", candidate.path, probe_err or "load failed")
+    end
+  end
+
+  local details = #failures > 0 and ("\nAttempts:\n  " .. table.concat(failures, "\n  ")) or ""
+  return nil,
+    string.format(
+      "libgit2 >= %s is required, but no usable library was found.%s\n%s",
+      M.version_string(M.MIN_VERSION),
+      details,
+      M.installation_hint()
+    )
+end
 
 -- A lazy placeholder for Libgit2 C lib
 -- Only loads libgit2 when called for the first time.
 local lazy_C = {
   __index = function(table, key)
+    if not M._detected_path then
+      local detected, detect_err = M.detect_library(M._explicit_path)
+      if not detected then
+        M._detect_error = detect_err
+        error("[Fugit2] " .. detect_err, 2)
+      end
+      M.library_path = detected.path
+      M._detected_path = detected.path
+      M._version = detected.version
+    end
+
     local libgit2 = ffi.load(M.library_path)
     if M.libgit2_init_count == 0 then
       M.libgit2_init_count = libgit2.git_libgit2_init()
@@ -722,9 +918,40 @@ M.C = lazy_C
 
 ---@param path string?
 function M.setup_lib(path)
-  if path then
+  -- `uv.new_work` worker threads call setup_lib(library_path) in a Lua state
+  -- without `vim.fn`; the path is already resolved, so record it directly.
+  if not vim or not vim.fn then
     M.library_path = path
+    M._detected_path = path
+    return
   end
+
+  if path ~= nil and trim(path) ~= "" then
+    M._explicit_path = path
+  end
+
+  local detected, err = M.detect_library(M._explicit_path)
+  if not detected then
+    M._detect_error = err
+    error("[Fugit2] " .. err, 2)
+  end
+
+  M.library_path = detected.path
+  M._detected_path = detected.path
+  M._version = detected.version
+  M._detect_error = nil
+
+  return detected
+end
+
+---@return { path: string, version: { major: integer, minor: integer, patch: integer } }? detected
+---@return string? err
+function M.health_check(explicit_path)
+  if explicit_path == nil then
+    explicit_path = M._explicit_path
+  end
+  local detected, err = M.detect_library(explicit_path)
+  return detected, err
 end
 
 ---@type ffi.ctype* git_buf[1]

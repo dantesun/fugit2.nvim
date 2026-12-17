@@ -18,6 +18,7 @@ local TreeBase = require "fugit2.view.components.base_tree_view"
 local UI = require "fugit2.view.components.menus"
 local fugit2_config = require "fugit2.config"
 local git2 = require "fugit2.core.git2"
+local git_cli = require "fugit2.core.git_cli"
 local git_gpg = require "fugit2.core.git_gpg"
 local git_hooks = require "fugit2.core.git_hooks"
 local notifier = require "fugit2.notifier"
@@ -69,6 +70,7 @@ local Menu = {
   FORGE = 8,
   STASH = 9,
   CHERRY_PICK = 10,
+  WORKTREE = 11,
 }
 
 -- ======================
@@ -231,6 +233,7 @@ function GitStatus:init(ns_id, repo, last_window, current_file, opts)
   }
   ---@type { [integer]: Fugit2UITransientMenu }
   self._menus = {}
+  self._worktree_view = nil
 
   -- setup others
 
@@ -394,7 +397,7 @@ function GitStatus:_init_menus(menu_type)
   elseif menu_type == Menu.DIFF then
     menu_title = NuiText(" Diffing ", title_hl)
     menu_items = {
-      { texts = { NuiText "Diffview" }, key = "d" },
+      { texts = { NuiText "Diff" }, key = "d" },
     }
   elseif menu_type == Menu.BRANCH then
     menu_title = NuiText(" Branching ", title_hl)
@@ -405,6 +408,9 @@ function GitStatus:_init_menus(menu_type)
       { texts = { NuiText "New branch" }, key = "c" },
       { texts = { NuiText("  Create ", head_hl) } },
       { texts = { NuiText "New branch" }, key = "n" },
+      { texts = { NuiText(" 󰑕 Edit ", head_hl) } },
+      { texts = { NuiText "Rename local branch" }, key = "m" },
+      { texts = { NuiText "Delete local branch" }, key = "d" },
     }
     --   NuiMenu.separator(NuiText("Checkout", head_hl), menu_item_align),
     --   NuiMenu.item(NuiLine { NuiText("b ", key_hl), NuiText("Branch/revision") }, { id = "b" }),
@@ -539,6 +545,15 @@ function GitStatus:_init_menus(menu_type)
     menu_items = {
       { texts = { NuiText("  Apply ", head_hl) } },
       { texts = { NuiText "  Pick commit" }, key = "A" },
+    }
+  elseif menu_type == Menu.WORKTREE then
+    menu_title = NuiText(" Worktrees ", title_hl)
+    menu_items = {
+      { texts = { NuiText(" 󰙅 Worktrees ", head_hl) } },
+      { texts = { NuiText "List worktrees" }, key = "l" },
+      { texts = { NuiText "Create worktree" }, key = "c" },
+      { texts = { NuiText "Delete worktree" }, key = "d" },
+      { texts = { NuiText "Open worktree" }, key = "o" },
     }
   elseif menu_type == Menu.STASH then
     menu_title = NuiText(" Stash ", title_hl)
@@ -1253,6 +1268,11 @@ function GitStatus:unmount()
     p:unmount()
   end
   self._prompts = nil
+
+  if self._worktree_view and not self._worktree_view.closed then
+    self._worktree_view:close()
+  end
+  self._worktree_view = nil
 
   self._menus = {}
   self.command_popup:unmount()
@@ -2071,18 +2091,41 @@ function GitStatus:_init_diff_menu()
         return
       end
 
+      local file = node.id
       if self.opts.external_diffview and vim.fn.exists ":DiffviewOpen" > 0 then
         self:unmount()
-        vim.cmd { cmd = "DiffviewOpen", args = { "--selected-file=" .. vim.fn.fnameescape(node.id) } }
+        vim.cmd { cmd = "DiffviewOpen", args = { "--selected-file=" .. vim.fn.fnameescape(file) } }
+      elseif self.opts.external_codediff and vim.fn.exists ":CodeDiff" > 0 then
+        self:unmount()
+        vim.cmd("CodeDiff -- " .. vim.fn.fnameescape(file))
       else
+        if self.opts.external_codediff then
+          notifier.warn "codediff.nvim is not loaded; falling back to built-in diff view"
+        end
         self:unmount()
         local diffview = (require "fugit2.view.ui").new_fugit2_diff_view(self.ns_id, self.repo)
         diffview:mount()
-        diffview:focus_file(vim.fn.fnameescape(node.id))
+        diffview:focus_file(file)
       end
     end
   end)
   return m
+end
+
+---@param ref string full reference name, e.g. "refs/heads/feature"
+---@return string? branch local branch shorthand
+local function local_branch_from_ref(ref)
+  if type(ref) ~= "string" or ref == "" then
+    return nil
+  end
+  local branch = ref:match "^refs/heads/(.+)$"
+  if branch then
+    return branch
+  end
+  if ref:match "^refs/" then
+    return nil
+  end
+  return git2.reference_name_shorthand(ref)
 end
 
 ---GitStatus Branch Menu
@@ -2091,11 +2134,15 @@ function GitStatus:_init_branch_menu()
   local m = self:_init_menus(Menu.BRANCH)
 
   local checkout_fn = function(ref)
-    local err = self.repo:checkout(ref)
-    if err ~= 0 then
+    if not ref or ref == "" then
+      notifier.warn "No branch selected"
+      return
+    end
+    local branch, err = self.repo:checkout_ref(ref)
+    if err ~= 0 or not branch then
       notifier.error("Failed to checkout " .. git2.reference_name_shorthand(ref), err)
     else
-      notifier.info("Checked out " .. git2.reference_name_shorthand(ref))
+      notifier.info("Checked out " .. branch)
       self:update_then_render()
     end
     self:focus_file()
@@ -2125,6 +2172,293 @@ function GitStatus:_init_branch_menu()
         self:create_branch(ref, false)
       end)
       pick_view:mount()
+    elseif item_id == "m" then
+      local pick_view = GitPick(self.ns_id, self.repo, GitPick.ENTITY.BRANCH_LOCAL, " Rename local branch ")
+      pick_view:on_submit(function(ref)
+        vim.schedule(function()
+          if not pick_view.closed then
+            pick_view:unmount()
+          end
+          self:rename_branch(ref)
+        end)
+      end)
+      pick_view:mount()
+    elseif item_id == "d" then
+      local pick_view = GitPick(self.ns_id, self.repo, GitPick.ENTITY.BRANCH_LOCAL, " Delete local branch ")
+      pick_view:on_submit(function(ref)
+        vim.schedule(function()
+          if not pick_view.closed then
+            pick_view:unmount()
+          end
+          self:delete_branch(ref)
+        end)
+      end)
+      pick_view:mount()
+    end
+  end)
+  return m
+end
+
+---Rename a local branch selected from the branch menu.
+---@param ref string full local branch reference
+function GitStatus:rename_branch(ref)
+  local old_name = local_branch_from_ref(ref)
+  if not old_name then
+    notifier.warn "Invalid local branch reference"
+    return
+  end
+
+  vim.ui.input({ prompt = "Rename branch '" .. old_name .. "' to: ", default = old_name }, function(input)
+    if input == nil then
+      return
+    end
+    local new_name = vim.trim(input)
+    if new_name == "" then
+      notifier.warn "Branch name is empty"
+      return
+    end
+    if new_name == old_name then
+      notifier.warn "New branch name is the same as old name"
+      return
+    end
+    local repo_dir = self._git.path
+    vim.schedule(function()
+      local ok, err = git_cli.rename_branch(repo_dir, old_name, new_name)
+      if not ok then
+        notifier.error("Failed to rename branch: " .. tostring(err))
+        return
+      end
+      notifier.info("Renamed branch " .. old_name .. " to " .. new_name)
+      self:update_then_render()
+      self:focus_file()
+    end)
+  end)
+end
+
+---Delete a local branch selected from the branch menu.
+---@param ref string full local branch reference
+function GitStatus:delete_branch(ref)
+  local branch = local_branch_from_ref(ref)
+  if not branch then
+    notifier.warn "Invalid local branch reference"
+    return
+  end
+
+  local repo_dir = self._git.path
+  local current = git_cli.current_branch(repo_dir)
+  if branch == current then
+    notifier.warn("Cannot delete the current branch: " .. branch)
+    return
+  end
+
+  local merged = git_cli.is_branch_merged(repo_dir, branch)
+  local confirm = UI.Confirm(self.ns_id, NuiLine { NuiText("Delete local branch '" .. branch .. "'?") })
+  confirm:on_yes(function()
+    local function do_delete(force)
+      vim.schedule(function()
+        local ok, err = git_cli.delete_branch(repo_dir, branch, force)
+        if not ok then
+          notifier.error("Failed to delete branch: " .. tostring(err))
+          return
+        end
+        notifier.info("Deleted branch " .. branch)
+        self:update_then_render()
+        self:focus_file()
+      end)
+    end
+
+    if merged == true then
+      do_delete(false)
+      return
+    end
+
+    local force_confirm =
+      UI.Confirm(self.ns_id, NuiLine { NuiText("Branch '" .. branch .. "' is not fully merged. Force delete?") })
+    force_confirm:on_yes(function()
+      do_delete(true)
+    end)
+    force_confirm:mount()
+  end)
+  confirm:mount()
+end
+
+-- ===================
+-- | Worktree actions |
+-- ===================
+
+---Show a worktree picker/list popup.
+---@param mode "list"|"open"|"delete" picker mode
+---@param title string popup border title
+function GitStatus:_worktree_pick_show(mode, title)
+  local entries, err = git_cli.list_worktrees(self._git.path)
+  if not entries then
+    notifier.error("Failed to list worktrees: " .. tostring(err))
+    return
+  end
+
+  local WorktreeListView = require "fugit2.view.components.worktree_list_view"
+  if self._worktree_view and not self._worktree_view.closed then
+    self._worktree_view:close()
+  end
+  local view = WorktreeListView(self.ns_id, entries, { title = title, mode = mode })
+  self._worktree_view = view
+  view:on_action(function(action, entry)
+    if action == "open" then
+      self:worktree_open_entry(entry, view)
+    elseif action == "delete" then
+      self:worktree_delete_entry(entry, view)
+    end
+  end)
+  view:mount()
+end
+
+function GitStatus:worktree_list_show()
+  self:_worktree_pick_show("list", " Worktrees ")
+end
+
+function GitStatus:worktree_open_show()
+  self:_worktree_pick_show("open", " Open worktree ")
+end
+
+function GitStatus:worktree_delete_show()
+  self:_worktree_pick_show("delete", " Delete worktree ")
+end
+
+---Create a worktree, prompting for path and branch.
+function GitStatus:worktree_create()
+  local repo_dir = self._git.path
+  vim.ui.input({ prompt = "Worktree path (relative to repo root, ~ or absolute): " }, function(input_path)
+    if input_path == nil then
+      return
+    end
+    input_path = vim.trim(input_path)
+    if input_path == "" then
+      notifier.warn "Worktree path is empty"
+      return
+    end
+    vim.ui.input({ prompt = "Branch (new from HEAD or existing unused branch): " }, function(branch)
+      if branch == nil then
+        return
+      end
+      branch = vim.trim(branch)
+      if branch == "" then
+        notifier.warn "Branch name is empty"
+        return
+      end
+      vim.schedule(function()
+        local result, err = git_cli.add_worktree(repo_dir, input_path, branch)
+        if not result then
+          notifier.error("Failed to create worktree: " .. tostring(err))
+          return
+        end
+        notifier.info("Created worktree " .. result.path .. " on branch " .. result.branch)
+        self:update_then_render()
+        self:focus_file()
+      end)
+    end)
+  end)
+end
+
+---Open a worktree in a new tab with that tab's cwd set to the worktree.
+---@param entry table worktree entry
+---@param view Fugit2WorktreeListView? source popup to close
+function GitStatus:worktree_open_entry(entry, view)
+  if not entry or not entry.path or entry.path == "" then
+    notifier.warn "No worktree selected"
+    return
+  end
+  if vim.uv.fs_stat(entry.path) == nil then
+    notifier.error("Worktree path does not exist: " .. entry.path)
+    return
+  end
+
+  local path = entry.path
+  if view and not view.closed then
+    view:close()
+  end
+  self._worktree_view = nil
+  self:unmount()
+
+  vim.cmd "tabnew"
+  vim.cmd("tcd " .. vim.fn.fnameescape(path))
+  notifier.info("Opened worktree " .. path)
+end
+
+---Delete a linked worktree selected from the worktree list.
+---@param entry table worktree entry
+---@param view Fugit2WorktreeListView? source popup to refresh
+function GitStatus:worktree_delete_entry(entry, view)
+  if entry == nil then
+    return
+  end
+  if entry.is_main then
+    notifier.warn "Cannot delete the main worktree"
+    return
+  end
+
+  local path = entry.path
+  local repo_dir = self._git.path
+
+  local function refresh_and_close()
+    if view and not view.closed then
+      local entries, list_err = git_cli.list_worktrees(repo_dir)
+      if entries then
+        view:update(entries)
+      elseif list_err then
+        notifier.error("Failed to refresh worktrees: " .. tostring(list_err))
+      end
+    end
+    self:update_then_render()
+  end
+
+  local function do_remove(force)
+    vim.schedule(function()
+      local ok, err = git_cli.remove_worktree(repo_dir, path, force)
+      if not ok then
+        notifier.error("Failed to remove worktree: " .. tostring(err))
+        return
+      end
+      notifier.info("Removed worktree " .. path)
+      refresh_and_close()
+    end)
+  end
+
+  local confirm = UI.Confirm(self.ns_id, NuiLine { NuiText("Remove worktree " .. path .. "?") })
+  confirm:on_yes(function()
+    local is_dirty = entry.status == "dirty"
+    if not is_dirty then
+      local dirty = git_cli.is_dirty(path)
+      is_dirty = dirty == true
+    end
+
+    if not is_dirty then
+      do_remove(false)
+      return
+    end
+
+    local force_confirm =
+      UI.Confirm(self.ns_id, NuiLine { NuiText("Worktree has uncommitted changes. Force remove " .. path .. "?") })
+    force_confirm:on_yes(function()
+      do_remove(true)
+    end)
+    force_confirm:mount()
+  end)
+  confirm:mount()
+end
+
+---GitStatus Worktree Menu
+---@return Fugit2UITransientMenu
+function GitStatus:_init_worktree_menu()
+  local m = self:_init_menus(Menu.WORKTREE)
+  m:on_submit(function(item_id, _)
+    if item_id == "l" then
+      self:worktree_list_show()
+    elseif item_id == "c" then
+      self:worktree_create()
+    elseif item_id == "d" then
+      self:worktree_delete_show()
+    elseif item_id == "o" then
+      self:worktree_open_show()
     end
   end)
   return m
@@ -2775,6 +3109,7 @@ local MENU_INITS = {
   [Menu.REBASE] = GitStatus._init_rebase_menu,
   [Menu.STASH] = GitStatus._init_stash_menu,
   [Menu.CHERRY_PICK] = GitStatus._init_cherry_pick_menu,
+  [Menu.WORKTREE] = GitStatus._init_worktree_menu,
 }
 
 ---Menu handlers factory
@@ -3060,6 +3395,7 @@ function GitStatus:setup_handlers()
     forge = Menu.FORGE,
     stash = Menu.STASH,
     cherry_pick = Menu.CHERRY_PICK,
+    worktree = Menu.WORKTREE,
   }
 
   local keymaps_used = {}

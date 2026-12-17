@@ -7,8 +7,9 @@ vim.api.nvim_create_user_command("Fugit2Graph", require "fugit2".git_graph, {
   nargs = "?"
 })
 vim.api.nvim_create_user_command("Fugit2Diff", require "fugit2".git_diff, {
-  desc = "Open Fugit2 diff view tab.",
-  nargs = "?"
+  desc = "Open diff view (uses codediff.nvim when external_codediff is enabled).",
+  nargs = "?",
+  complete = "file",
 })
 vim.api.nvim_create_user_command("Fugit2Blame", require "fugit2".git_blame, {
   desc = "Open Fugit2Blame.",
