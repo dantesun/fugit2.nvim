@@ -963,6 +963,9 @@ function GitStatus:update(callback)
 
     -- render top head
     vim.schedule(function()
+      if self.closed then
+        return
+      end
       self:render_top_info()
     end)
   else
@@ -1096,6 +1099,9 @@ function GitStatus:update(callback)
 
     -- render top head
     vim.schedule(function()
+      if self.closed then
+        return
+      end
       self:render_top_info()
     end)
 
@@ -1146,6 +1152,9 @@ function GitStatus:update(callback)
 
       -- render bottom pane
       vim.schedule(function()
+        if self.closed then
+          return
+        end
         commit_view:render()
       end)
     end
@@ -1157,12 +1166,26 @@ function GitStatus:update(callback)
   files_view:set_loading()
 
   self.repo:status_async(function(status_items, _)
+    if self.closed then
+      return
+    end
     if status_items then
       diff_head_to_index = self.repo:diff_head_to_index(self.index)
       -- update files tree
       vim.schedule(function()
+        -- The status view may have been closed before the async status returned.
+        if self.closed or not self._views or self._views.files ~= files_view then
+          return
+        end
+        local popup = files_view.popup
+        if not popup or not popup.bufnr or not vim.api.nvim_buf_is_valid(popup.bufnr) then
+          return
+        end
+        if files_winid and not vim.api.nvim_win_is_valid(files_winid) then
+          files_winid = nil
+        end
         files_view:update(status_items, self._git.path, diff_head_to_index)
-        if callback then
+        if callback and not self.closed then
           callback()
         end
         if files_winid and files_linenr then
@@ -1188,12 +1211,15 @@ function GitStatus:update_then_render()
 end
 
 function GitStatus:render_top_info()
-  local bufnr = self.info_popup.bufnr
+  local bufnr = self.info_popup and self.info_popup.bufnr
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
   vim.api.nvim_buf_set_option(bufnr, "modifiable", true)
   vim.api.nvim_buf_set_option(bufnr, "readonly", false)
 
   for i, line in ipairs(self._status_lines) do
-    line:render(self.info_popup.bufnr, self.ns_id, i)
+    line:render(bufnr, self.ns_id, i)
   end
 
   vim.api.nvim_buf_set_option(bufnr, "readonly", true)
@@ -1202,6 +1228,13 @@ end
 
 -- Renders git status only
 function GitStatus:render()
+  if self.closed or not self._views or not self._views.files then
+    return
+  end
+  local popup = self._views.files.popup
+  if not popup or not popup.bufnr or not vim.api.nvim_buf_is_valid(popup.bufnr) then
+    return
+  end
   -- self:render_top_info()
   self._views.files:render()
   -- self._views.commits:render()
@@ -1209,10 +1242,16 @@ end
 
 -- Scrolls to active file
 function GitStatus:scroll_to_active_file()
+  if self.closed or not self._views or not self._views.files or not self._views.files.tree then
+    return
+  end
   local current_file = self._states.current_file
   local _, linenr = self._views.files.tree:get_node("-" .. current_file)
   if linenr then
     vim.schedule(function()
+      if self.closed or not vim.api.nvim_win_is_valid(0) then
+        return
+      end
       vim.api.nvim_win_set_cursor(0, { linenr, 1 })
     end)
   end
@@ -1220,6 +1259,9 @@ end
 
 -- Shows patch view for current file
 function GitStatus:show_patch_for_current_file()
+  if self.closed or not self._views or not self._views.files then
+    return
+  end
   local file_tree = self._views.files
   local states = self._states
 
@@ -1238,6 +1280,9 @@ end
 
 -- Shows patch for active file
 function GitStatus:show_patch_for_active_file()
+  if self.closed or not self._views or not self._views.files then
+    return
+  end
   local states = self._states
   local active_file = self._states.current_file
   local node, linenr = self._views.files.tree:get_node("-" .. active_file)

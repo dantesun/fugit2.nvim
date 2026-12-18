@@ -659,7 +659,10 @@ end
 
 ---Renders content for Fugit2GitGraph.
 function CommitLogView:render()
-  local bufnr = self.popup.bufnr
+  local bufnr = self.popup and self.popup.bufnr
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
   local ns_id = self.ns_id
 
   vim.api.nvim_buf_set_option(bufnr, "modifiable", true)
