@@ -208,9 +208,10 @@ Set `external_codediff = true` to route diff actions to codediff.nvim instead of
 diff view. If `:CodeDiff` is not defined (codediff.nvim is lazy-loaded or absent), Fugit2 warns and
 falls back to its built-in diff view.
 
-- Status file tree `d` → `d`: runs `:CodeDiff -- <selected-repo-relative-path>`.
-- `:Fugit2Diff [path]`: with no argument runs `:CodeDiff`; with a path runs
-  `:CodeDiff -- <path>`.
+- Status file tree `d` → `d`: runs `:CodeDiff --repo <repo-root> -- <selected-repo-relative-path>`
+  so the diff opens in the selected file's repository even after changing the working directory.
+- `:Fugit2Diff [path]`: with no argument runs `:CodeDiff --repo <repo-root>`; with a path runs
+  `:CodeDiff --repo <repo-root> -- <path>`.
 - Commit graph `d`: closes the graph and opens the selected commit with codediff, comparing it
   against its first parent. Root commits are compared against the empty tree; merge commits use
   their first parent. If codediff / `:CodeDiff` is unavailable, Fugit2 warns and stays usable.

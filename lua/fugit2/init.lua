@@ -117,11 +117,17 @@ function M.git_diff(kwargs)
         vim.log.levels.WARN
       )
     else
-      if path and path ~= "" then
-        vim.cmd("CodeDiff -- " .. vim.fn.fnameescape(path))
-      else
-        vim.cmd "CodeDiff"
+      local root = utils.repository_root(repo)
+      local args = {}
+      if root and root ~= "" then
+        args[#args + 1] = "--repo"
+        args[#args + 1] = vim.fn.fnameescape(root)
       end
+      if path and path ~= "" then
+        args[#args + 1] = "--"
+        args[#args + 1] = vim.fn.fnameescape(path)
+      end
+      vim.cmd("CodeDiff" .. (#args > 0 and (" " .. table.concat(args, " ")) or ""))
       return
     end
   end

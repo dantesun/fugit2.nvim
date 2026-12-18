@@ -151,6 +151,24 @@ function M.get_path_from_cwd(path)
   return path
 end
 
+-- Resolve the repository working directory root (handles worktrees and bare repos)
+---@param repo GitRepository
+---@return string?
+function M.repository_root(repo)
+  if not repo then
+    return nil
+  end
+  local workdir = repo:workdir()
+  if workdir and workdir ~= "" then
+    return vim.fn.fnamemodify(workdir, ":p:h")
+  end
+  local repo_path = repo:repo_path()
+  if repo_path and repo_path ~= "" then
+    return vim.fn.fnamemodify(repo_path, ":p:h:h")
+  end
+  return nil
+end
+
 -- Returns git remote icon
 ---@param url string
 ---@return string

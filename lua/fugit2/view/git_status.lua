@@ -2149,7 +2149,14 @@ function GitStatus:_init_diff_menu()
         vim.cmd { cmd = "DiffviewOpen", args = { "--selected-file=" .. vim.fn.fnameescape(file) } }
       elseif self.opts.external_codediff and vim.fn.exists ":CodeDiff" > 0 then
         self:unmount()
-        vim.cmd("CodeDiff -- " .. vim.fn.fnameescape(file))
+        local root = utils.repository_root(self.repo)
+        if root and root ~= "" then
+          vim.cmd(
+            "CodeDiff --repo " .. vim.fn.fnameescape(root) .. " -- " .. vim.fn.fnameescape(file)
+          )
+        else
+          vim.cmd("CodeDiff -- " .. vim.fn.fnameescape(file))
+        end
       else
         if self.opts.external_codediff then
           notifier.warn "codediff.nvim is not loaded; falling back to built-in diff view"
