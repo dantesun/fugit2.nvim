@@ -1,12 +1,12 @@
 -- Fugit2 Patch view pannel with git support
 
-local NuiPopup = require "nui.popup"
 local NuiText = require "nui.text"
 local Object = require "nui.object"
 local event = require("nui.utils.autocmd").event
 local strings = require "plenary.strings"
 
 local diff_utils = require "fugit2.diff"
+local layout_factory = require "fugit2.view.layout_factory"
 local utils = require "fugit2.utils"
 
 ---@class Fugit2PatchView
@@ -18,13 +18,14 @@ local PatchView = Object "Fugit2PatchView"
 ---@param ns_id integer
 ---@param title string
 ---@param title_color string
-function PatchView:init(ns_id, title, title_color)
+---@param layout_mode string?
+function PatchView:init(ns_id, title, title_color, layout_mode)
   self.ns_id = ns_id
   self.title = title
   self.title_color = title_color
 
   -- popup
-  self.popup = NuiPopup {
+  self.popup = layout_factory.popup({
     ns_id = ns_id,
     position = "50%",
     size = {
@@ -52,7 +53,7 @@ function PatchView:init(ns_id, title, title_color)
       cursorline = true,
       foldlevel = 99,
     },
-  }
+  }, layout_mode)
 
   -- sub components
   ---@type string[]
@@ -62,12 +63,17 @@ function PatchView:init(ns_id, title, title_color)
   ---@type GitDiffHunk[]
   self._hunk_diffs = {}
 
-  self.popup:on(event.BufEnter, function()
+  local function configure_fold()
+    if not self.popup.winid or not vim.api.nvim_win_is_valid(self.popup.winid) then
+      return
+    end
     -- to avoid conflict with vim-ufo
     utils.ufo_detach()
     vim.api.nvim_win_set_option(self.popup.winid, "foldmethod", "expr")
     vim.api.nvim_win_set_option(self.popup.winid, "foldexpr", "Fugit2DiffFold(v:lnum)")
-  end, { once = true })
+  end
+  self.popup:on(event.BufEnter, configure_fold)
+  self.popup:on(event.BufWinEnter, configure_fold)
 
   -- keymaps
   local opts = { noremap = true, nowait = true }

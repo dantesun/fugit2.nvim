@@ -1,11 +1,11 @@
 ---Fugit2 Git branches tree view
 
 local NuiLine = require "nui.line"
-local NuiPopup = require "nui.popup"
 local NuiText = require "nui.text"
 local NuiTree = require "nui.tree"
 local Object = require "nui.object"
 
+local layout_factory = require "fugit2.view.layout_factory"
 local git2 = require "fugit2.core.git2"
 local utils = require "fugit2.utils"
 
@@ -27,11 +27,12 @@ local GitBranchTree = Object "Fugit2GitBranchTree"
 ---@param ns_id integer
 ---@param width integer?
 ---@param enter boolean
-function GitBranchTree:init(ns_id, width, enter)
+---@param layout_mode string?
+function GitBranchTree:init(ns_id, width, enter, layout_mode)
   self.ns_id = ns_id
   self.width = width or BRANCH_ENTRY_PADDING
 
-  self.popup = NuiPopup {
+  self.popup = layout_factory.popup({
     ns_id = ns_id,
     enter = enter and true or false,
     border = {
@@ -54,7 +55,7 @@ function GitBranchTree:init(ns_id, width, enter)
       swapfile = false,
       buftype = "nofile",
     },
-  }
+  }, layout_mode)
 
   self.tree = NuiTree {
     bufnr = self.popup.bufnr,

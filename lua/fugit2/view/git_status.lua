@@ -4,7 +4,6 @@ local uv = vim.uv or vim.loop
 
 local NuiLayout = require "nui.layout"
 local NuiLine = require "nui.line"
-local NuiPopup = require "nui.popup"
 local NuiText = require "nui.text"
 local Path = require "plenary.path"
 local PlenaryJob = require "plenary.job"
@@ -21,6 +20,7 @@ local git2 = require "fugit2.core.git2"
 local git_cli = require "fugit2.core.git_cli"
 local git_gpg = require "fugit2.core.git_gpg"
 local git_hooks = require "fugit2.core.git_hooks"
+local layout_factory = require "fugit2.view.layout_factory"
 local notifier = require "fugit2.notifier"
 local utils = require "fugit2.utils"
 
@@ -121,6 +121,7 @@ function GitStatus:init(ns_id, repo, last_window, current_file, opts)
   GitStatusDiffBase.init(self, ns_id, repo)
 
   self.opts = opts
+  self.layout_mode = opts.layout == "tab" and "tab" or "float"
 
   self.closed = false
   ---@class Fugit2GitStatusGitStates
@@ -175,7 +176,7 @@ function GitStatus:init(ns_id, repo, last_window, current_file, opts)
 
   -- create popups/views
   self._views = {}
-  self.info_popup = NuiPopup {
+  self.info_popup = layout_factory.popup({
     ns_id = ns_id,
     enter = false,
     focusable = true,
@@ -194,9 +195,9 @@ function GitStatus:init(ns_id, repo, last_window, current_file, opts)
     buf_options = vim.tbl_extend("force", buf_readonly_opts, {
       filetype = "fugit2-status-info",
     }),
-  }
+  }, self.layout_mode)
 
-  self.command_popup = NuiPopup {
+  self.command_popup = layout_factory.popup({
     ns_id = ns_id,
     enter = true,
     focusable = true,
@@ -216,12 +217,18 @@ function GitStatus:init(ns_id, repo, last_window, current_file, opts)
     buf_options = vim.tbl_extend("force", buf_readonly_opts, {
       filetype = "fugit2-status-command",
     }),
-  }
+  }, self.layout_mode)
 
   ---@type Fugit2CommitLogView
-  self._views.commits = LogView(self.ns_id, "  Commits ", false)
+  self._views.commits = LogView(self.ns_id, "  Commits ", false, self.layout_mode)
   ---@type Fugit2GitStatusTree
-  self._views.files = GitStatusTree(self.ns_id, " 󰙅 Files ", "[b]ranches [c]ommits [d]iff", opts.content_width)
+  self._views.files = GitStatusTree(
+    self.ns_id,
+    " 󰙅 Files ",
+    "[b]ranches [c]ommits [d]iff",
+    opts.content_width,
+    self.layout_mode
+  )
 
   -- menus
   self._prompts = {
@@ -263,7 +270,7 @@ function GitStatus:init(ns_id, repo, last_window, current_file, opts)
     },
   }
   local layout_opt = self.opts.show_patch and self._layout_opts.diff or self._layout_opts.main
-  self._layout = NuiLayout(layout_opt, self._boxes.main)
+  self._layout = layout_factory.layout(layout_opt, self._boxes.main, self.layout_mode)
 
   -- state variables for UI
   ---@class Fugit2GitStatusInternal
@@ -593,8 +600,8 @@ end
 function GitStatus:_init_patch_views()
   local PatchView = require "fugit2.view.components.patch_view"
 
-  local patch_unstaged = PatchView(self.ns_id, "Unstaged", "Fugit2Unstaged")
-  local patch_staged = PatchView(self.ns_id, "Staged", "Fugit2Staged")
+  local patch_unstaged = PatchView(self.ns_id, "Unstaged", "Fugit2Unstaged", self.layout_mode)
+  local patch_staged = PatchView(self.ns_id, "Staged", "Fugit2Staged", self.layout_mode)
   local opts = { noremap = true, nowait = true }
   local states = self._states
   local tree = self._views.files
@@ -1881,7 +1888,7 @@ end
 
 ---@return NuiPopup
 function GitStatus:_init_input_popup()
-  local input_popup = NuiPopup {
+  local input_popup = layout_factory.popup({
     ns_id = self.ns_id,
     enter = true,
     focusable = true,
@@ -1902,7 +1909,7 @@ function GitStatus:_init_input_popup()
       modifiable = true,
       filetype = "gitcommit",
     },
-  }
+  }, self.layout_mode)
 
   vim.api.nvim_buf_set_extmark(input_popup.bufnr, self.ns_id, 0, 0, {
     id = 1,
@@ -1961,7 +1968,7 @@ end
 
 ---@return NuiPopup
 function GitStatus:_init_branch_input()
-  local input = NuiPopup {
+  local input = layout_factory.popup({
     ns_id = self.ns_id,
     enter = true,
     focusable = true,
@@ -1982,7 +1989,7 @@ function GitStatus:_init_branch_input()
       modifiable = true,
       buftype = "prompt",
     },
-  }
+  }, self.layout_mode)
 
   -- Create branch
   vim.fn.prompt_setprompt(input.bufnr, " ")
@@ -3257,6 +3264,9 @@ function GitStatus:setup_handlers()
   states.patch_unstaged_shown = false
 
   file_tree:on(event.CursorMoved, function()
+    if self._layout and self._layout._ and self._layout._.building then
+      return
+    end
     if states.side_panel == SidePanel.PATCH_VIEW then
       local node, linenr = file_tree:get_child_node_linenr()
       if node and linenr and linenr ~= states.last_patch_line then

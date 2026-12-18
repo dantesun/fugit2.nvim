@@ -99,6 +99,7 @@ In case you want to use more stable [diffview.nvim](https://github.com/sindrets/
     width = 70,
     external_diffview = true, -- tell fugit2 to use diffview.nvim instead of builtin implementation.
     -- external_codediff = true, -- use codediff.nvim (:CodeDiff) instead of the built-in diff view.
+    -- layout = "tab", -- open status/graph as normal splits in a dedicated tabpage (default "float")
   },
   dependencies = {
     'MunifTanjim/nui.nvim',
@@ -147,6 +148,7 @@ TODO: add later
 ---@field gpgme_path string? path to gpgme lib, default: "gpgme"
 ---@field external_diffview boolean whether to use external diffview.nvim or Fugit2 implementation
 ---@field external_codediff boolean whether to use codediff.nvim (:CodeDiff); falls back to built-in diff if missing
+---@field layout "float"|"tab" main panel layout: floating popups or a dedicated tabpage with normal splits
 ---@field file_tree_maps { menu: { [string]: string }, direct: { [string]: string }? } file tree keymaps
 ---@field blame_priority integer priority of blame virtual text
 ---@field blame_info_width integer width of blame hunk detail popup
@@ -161,6 +163,7 @@ local opts = {
   height = "60%",
   external_diffview = false,
   external_codediff = false,
+  layout = "float",
   blame_priority = 1,
   blame_info_height = 10,
   blame_info_width = 60,
@@ -192,6 +195,13 @@ Please refer to [Usage Guide](https://github.com/SuperBo/fugit2.nvim/wiki/%E2%8C
   whether `external_codediff` has `:CodeDiff` available. If a library is too old or cannot be
   loaded, the error includes the attempted paths and installation hints.
 
+#### Tab layout (`layout`)
+
+Set `layout = "tab"` to render the status and commit graph main panels as ordinary splits inside a
+new tabpage instead of floating popups. Menus, prompts, branch pickers, and confirmation dialogs
+remain temporary floats. Closing or unmounting the view restores the tab and window that were
+active before opening it; `layout = "float"` keeps the upstream behavior.
+
 #### codediff.nvim integration (`external_codediff`)
 
 Set `external_codediff = true` to route diff actions to codediff.nvim instead of Fugit2's built-in
@@ -201,6 +211,9 @@ falls back to its built-in diff view.
 - Status file tree `d` → `d`: runs `:CodeDiff -- <selected-repo-relative-path>`.
 - `:Fugit2Diff [path]`: with no argument runs `:CodeDiff`; with a path runs
   `:CodeDiff -- <path>`.
+- Commit graph `d`: closes the graph and opens the selected commit with codediff, comparing it
+  against its first parent. Root commits are compared against the empty tree; merge commits use
+  their first parent. If codediff / `:CodeDiff` is unavailable, Fugit2 warns and stays usable.
 - `external_diffview` remains supported and takes precedence when Diffview is available.
 
 #### Branch menu additions

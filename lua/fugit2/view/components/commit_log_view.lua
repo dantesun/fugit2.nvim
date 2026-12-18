@@ -1,11 +1,11 @@
 ---Fugit2 Git commit graph/log sub view
 
 local NuiLine = require "nui.line"
-local NuiPopup = require "nui.popup"
 local NuiText = require "nui.text"
 local Object = require "nui.object"
 local string_utils = require "plenary.strings"
 
+local layout_factory = require "fugit2.view.layout_factory"
 local git2 = require "fugit2.core.git2"
 local pendulum = require "fugit2.util.pendulum"
 local utils = require "fugit2.utils"
@@ -106,12 +106,13 @@ local CommitLogView = Object "Fugit2CommitLogView"
 ---@param ns_id integer
 ---@param title string
 ---@param enter boolean? -- popup enter
-function CommitLogView:init(ns_id, title, enter)
+---@param layout_mode string?
+function CommitLogView:init(ns_id, title, enter, layout_mode)
   self.ns_id = ns_id
   self.title = title
 
   -- popup
-  self.popup = NuiPopup {
+  self.popup = layout_factory.popup({
     ns_id = ns_id,
     enter = enter and true or false,
     focusable = true,
@@ -142,7 +143,7 @@ function CommitLogView:init(ns_id, title, enter)
       syntax = "fugit2commitlog",
       filetype = "fugit2-log",
     },
-  }
+  }, layout_mode)
 
   -- sub components
   ---@type NuiLine[]

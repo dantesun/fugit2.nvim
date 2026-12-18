@@ -58,6 +58,7 @@ function M.check()
     vim.health.info "external_codediff is disabled (using Fugit2's built-in diff view)"
   end
 
+  vim.health.info("Layout: " .. tostring(cfg.layout or "float"))
   local worktree_key = cfg.file_tree_maps and cfg.file_tree_maps.menu and cfg.file_tree_maps.menu.worktree
   vim.health.info("Worktree menu key: " .. tostring(worktree_key or "(disabled)"))
 end

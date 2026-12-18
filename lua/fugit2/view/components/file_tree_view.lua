@@ -1,7 +1,6 @@
 ---Fugit2 Git status file tree
 
 local NuiLine = require "nui.line"
-local NuiPopup = require "nui.popup"
 local NuiText = require "nui.text"
 local NuiTree = require "nui.tree"
 local Object = require "nui.object"
@@ -11,6 +10,7 @@ local plenary_filetype = require "plenary.filetype"
 local strings = require "plenary.strings"
 
 local TreeBase = require "fugit2.view.components.base_tree_view"
+local layout_factory = require "fugit2.view.layout_factory"
 local git2 = require "fugit2.core.git2"
 local notifier = require "fugit2.notifier"
 local utils = require "fugit2.utils"
@@ -190,10 +190,11 @@ local GitStatusTree = Object "Fugit2GitStatusTree"
 ---@param top_title string
 ---@param bottom_title string
 ---@param min_width integer
-function GitStatusTree:init(ns_id, top_title, bottom_title, min_width)
+---@param layout_mode string?
+function GitStatusTree:init(ns_id, top_title, bottom_title, min_width, layout_mode)
   self.namespace = ns_id
 
-  self.popup = NuiPopup {
+  self.popup = layout_factory.popup({
     ns_id = ns_id,
     enter = false,
     focusable = true,
@@ -219,7 +220,7 @@ function GitStatusTree:init(ns_id, top_title, bottom_title, min_width)
       buftype = "nofile",
       filetype = "fugit2-file-tree",
     },
-  }
+  }, layout_mode)
 
   ---@type Fugit2GitStatusTreeState
   self.states = { padding = min_width - 10 }

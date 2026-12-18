@@ -54,7 +54,8 @@ function GitPick:init(ns_id, repo, type, title)
     }),
   }
 
-  GitGraph.init(self, ns_id, repo)
+  -- Pickers stay floating so the active editor layout is never replaced.
+  GitGraph.init(self, ns_id, repo, { layout = "float" })
 
   self._states.entity = type
   self._states.slab = fzf.new_slab(SLAB16_SIZE, SLAB32_SIZE)

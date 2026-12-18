@@ -8,7 +8,9 @@ local iter = require "plenary.iterators"
 
 local BranchView = require "fugit2.view.components.branch_tree_view"
 local LogView = require "fugit2.view.components.commit_log_view"
+local config = require "fugit2.config"
 local git2 = require "fugit2.core.git2"
+local layout_factory = require "fugit2.view.layout_factory"
 local notifier = require "fugit2.notifier"
 local utils = require "fugit2.utils"
 
@@ -36,16 +38,24 @@ GitGraph.ENTITY = ENTITY
 ---Inits NuiGitGraph.
 ---@param ns_id integer
 ---@param repo GitRepository
-function GitGraph:init(ns_id, repo)
+---@param opts { layout?: "float"|"tab" }?
+function GitGraph:init(ns_id, repo, opts)
   if not repo then
     error "[Fugit2] Null repo"
   end
 
+  opts = opts or {}
+  local layout_mode = opts.layout or config.get().layout or "float"
+  if layout_mode ~= "tab" then
+    layout_mode = "float"
+  end
+  self.layout_mode = layout_mode
+
   self.ns_id = ns_id
 
   local views = {
-    branch = BranchView(ns_id, BRANCH_WINDOW_WIDTH),
-    log = LogView(ns_id, " 󱁉 Commits Log ", false),
+    branch = BranchView(ns_id, BRANCH_WINDOW_WIDTH, false, layout_mode),
+    log = LogView(ns_id, " 󱁉 Commits Log ", false, layout_mode),
   }
   if self._views then
     self._views = vim.tbl_extend("keep", views, self._views)
@@ -74,7 +84,7 @@ function GitGraph:init(ns_id, repo)
     error("[Fugit2] Failed to create walker! " .. err)
   end
 
-  self._layout = NuiLayout(
+  self._layout = layout_factory.layout(
     {
       relative = "editor",
       position = "50%",
@@ -83,7 +93,8 @@ function GitGraph:init(ns_id, repo)
     NuiLayout.Box({
       NuiLayout.Box(self._views.branch.popup, { size = BRANCH_WINDOW_WIDTH }),
       NuiLayout.Box(self._views.log.popup, { grow = 1 }),
-    }, { dir = "row" })
+    }, { dir = "row" }),
+    layout_mode
   )
   self._states = {
     entity = ENTITY.BRANCH_LOCAL,
@@ -422,6 +433,66 @@ function GitGraph:unmount()
   self.closed = true
 end
 
+---Opens the selected commit's changes in codediff (explorer mode).
+---@param commit Fugit2GitGraphCommitNode
+function GitGraph:open_commit_diff(commit)
+  if not commit or not commit.oid then
+    return
+  end
+  local repo = self.repo
+  if not repo then
+    return
+  end
+
+  local workdir = repo:workdir()
+  local root
+  if workdir and workdir ~= "" then
+    root = vim.fn.fnamemodify(workdir, ":p:h")
+  else
+    root = vim.fn.fnamemodify(repo:repo_path(), ":p:h:h")
+  end
+  if not root or root == "" then
+    notifier.error "Failed to resolve repository root for commit diff"
+    return
+  end
+
+  local parent = commit.parents and commit.parents[1]
+  if not parent or parent == "" then
+    -- Root commit: compare against Git's well-known empty tree.
+    parent = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+  end
+  local oid = commit.oid
+
+  self:unmount()
+
+  local ok, codediff = pcall(require, "codediff")
+  if ok and type(codediff) == "table" and type(codediff.open) == "function" then
+    local success, err = pcall(codediff.open, {
+      git_root = root,
+      original_revision = parent,
+      modified_revision = oid,
+    })
+    if success then
+      return
+    end
+    notifier.warn("Fugit2: codediff.open failed (" .. tostring(err) .. "), trying :CodeDiff")
+  end
+
+  if vim.fn.exists ":CodeDiff" > 0 then
+    vim.cmd(
+      "CodeDiff --repo "
+        .. vim.fn.fnameescape(root)
+        .. " "
+        .. vim.fn.fnameescape(parent)
+        .. " "
+        .. vim.fn.fnameescape(oid)
+    )
+    return
+  end
+
+  notifier.warn "Fugit2: codediff.nvim is not loaded; cannot open commit diff"
+end
+
 ---Set callback to be called when user select commit
 ---@param callback fun(commit: Fugit2GitGraphCommitNode)
 function GitGraph:on_commit_select(callback)
@@ -511,6 +582,14 @@ function GitGraph:setup_handlers()
     local commit, _ = log_view:get_commit()
     if commit then
       vim.fn.setreg("+", commit.oid)
+    end
+  end, map_options)
+
+  -- open commit changes in codediff
+  log_view:map("n", "d", function()
+    local commit = log_view:get_commit()
+    if commit then
+      self:open_commit_diff(commit)
     end
   end, map_options)
 

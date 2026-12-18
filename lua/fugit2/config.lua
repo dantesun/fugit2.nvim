@@ -27,6 +27,7 @@
 ---@field gpgme_path string? path to gpgme lib, default: "gpgme"
 ---@field external_diffview boolean whether to use external diffview.nvim or Fugit2 implementation
 ---@field external_codediff boolean whether to use codediff.nvim for diff views (fallback to built-in if missing)
+---@field layout "float"|"tab" main panel layout: floating popups or a dedicated tabpage with normal splits
 ---@field blame_priority integer priority of blame virtual text
 ---@field blame_info_width integer width of blame hunk detail popup
 ---@field blame_info_height integer height of blame hunk detail popup
@@ -41,6 +42,7 @@ local DEFAULT_CONFIG = {
   height = "60%",
   external_diffview = false,
   external_codediff = false,
+  layout = "float",
   blame_priority = 1,
   blame_info_height = 10,
   blame_info_width = 60,
@@ -70,6 +72,9 @@ M.config = DEFAULT_CONFIG
 function M.merge(args)
   -- TODO: validate args
   M.config = vim.tbl_deep_extend("force", M.config, args or {})
+  if M.config.layout ~= "tab" then
+    M.config.layout = "float"
+  end
 
   return M.config
 end
